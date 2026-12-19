@@ -20,11 +20,11 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller
 
-      - name: Build EXE
-        run: pyinstaller --onefile --windowed --name MelodyRemix melody_remix.py
+      - name: Build app folder
+        run: pyinstaller --onedir --windowed --name MelodyRemix melody_remix.py
 
-      - name: Upload EXE
+      - name: Upload app folder
         uses: actions/upload-artifact@v4
         with:
-          name: MelodyRemix-exe
-          path: dist/MelodyRemix.exe
+          name: MelodyRemix-folder
+          path: dist/MelodyRemix
