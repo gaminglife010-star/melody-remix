@@ -180,8 +180,19 @@ def too_similar(orig, new):
     return None
 
 
+def too_similar_global(orig, new):
+    """Loose check against a whole long song: only reject long exact runs."""
+    op = [p for p, _ in orig]
+    np_ = [p for p, _ in new]
+    oi = [b - a for a, b in zip(op, op[1:])]
+    ni = [b - a for a, b in zip(np_, np_[1:])]
+    if longest_common_run(oi, ni) >= 6:
+        return "copies 7+ notes from the song"
+    return None
+
+
 # ------------------------------------------------------------------ pipeline
-def run(in_path, out_dir, count, seed, log):
+def run(in_path, out_dir, count, seed, log, phrase_len=8):
     orig, tempo = load_melody(in_path)
     if len(orig) < 4:
         log("Melody needs at least 4 notes.")
@@ -191,6 +202,12 @@ def run(in_path, out_dir, count, seed, log):
     log(f"Input: {os.path.basename(in_path)}")
     log(f"Notes: {len(orig)} | Key guess: {NOTE_NAMES[root]} {mode} | Tempo: {bpm} BPM")
 
+    if phrase_len and len(orig) > phrase_len:
+        phrases = [orig[i:i + phrase_len] for i in range(0, len(orig) - phrase_len + 1, phrase_len)]
+        log(f"Long melody: split into {len(phrases)} phrases of {phrase_len} notes")
+    else:
+        phrases = [orig]
+
     rng = random.Random(seed if seed else None)
     base = os.path.splitext(os.path.basename(in_path))[0]
     os.makedirs(out_dir, exist_ok=True)
@@ -199,21 +216,22 @@ def run(in_path, out_dir, count, seed, log):
     for _ in range(count * 300):
         if saved >= count:
             break
-        result = make_variation(orig, rng)
+        pi = rng.randrange(len(phrases))
+        src = phrases[pi]
+        result = make_variation(src, rng)
         if not result:
             continue
         new, (troot, tmode) = result
-        reason = too_similar(orig, new)
-        if reason:
+        if too_similar(src, new) or (len(phrases) > 1 and too_similar_global(orig, new)):
             rejected += 1
             continue
         saved += 1
-        name = f"{base}_new_{saved:02d}_{NOTE_NAMES[troot]}_{tmode.replace(' ', '')}.mid"
+        name = f"{base}_p{pi + 1:03d}_new_{saved:02d}_{NOTE_NAMES[troot]}_{tmode.replace(' ', '')}.mid"
         save_midi(os.path.join(out_dir, name), new, tempo)
         log(f"Saved {name}")
     log(f"Done: {saved} saved, {rejected} rejected as too similar.")
     if saved < count:
-        log("Tip: try a longer input melody or a different seed.")
+        log("Tip: try a different seed or a longer phrase length.")
 
 
 # ------------------------------------------------------------------------ GUI
@@ -227,6 +245,7 @@ class App(tk.Tk):
         self.out_var = tk.StringVar(value=os.path.join(os.path.expanduser("~"), "MelodyRemix_Output"))
         self.count_var = tk.IntVar(value=5)
         self.seed_var = tk.IntVar(value=0)
+        self.phrase_var = tk.IntVar(value=8)
 
         pad = {"padx": 8, "pady": 4}
         tk.Label(self, text="Input MIDI file(s):").grid(row=0, column=0, sticky="w", **pad)
@@ -243,10 +262,13 @@ class App(tk.Tk):
         tk.Label(self, text="Seed (0 = random):").grid(row=3, column=0, sticky="w", **pad)
         tk.Spinbox(self, from_=0, to=999999, textvariable=self.seed_var, width=8).grid(row=3, column=1, sticky="w", **pad)
 
-        tk.Button(self, text="Generate new melodies", command=self.go, height=2).grid(row=4, column=0, columnspan=3, pady=8)
+        tk.Label(self, text="Phrase length (notes, 0 = whole file):").grid(row=4, column=0, sticky="w", **pad)
+        tk.Spinbox(self, from_=0, to=64, textvariable=self.phrase_var, width=6).grid(row=4, column=1, sticky="w", **pad)
+
+        tk.Button(self, text="Generate new melodies", command=self.go, height=2).grid(row=5, column=0, columnspan=3, pady=8)
 
         self.logbox = scrolledtext.ScrolledText(self, width=76, height=18, state="disabled")
-        self.logbox.grid(row=5, column=0, columnspan=3, **pad)
+        self.logbox.grid(row=6, column=0, columnspan=3, **pad)
 
     def log(self, text):
         self.logbox.configure(state="normal")
@@ -272,7 +294,7 @@ class App(tk.Tk):
             return
         for p in paths:
             try:
-                run(p, self.out_var.get(), self.count_var.get(), self.seed_var.get(), self.log)
+                run(p, self.out_var.get(), self.count_var.get(), self.seed_var.get(), self.log, self.phrase_var.get())
             except Exception as e:  # keep the GUI alive
                 self.log(f"Error on {os.path.basename(p)}: {e}")
 
